@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Dla Ani</title>
+<meta name="claude:search" content="Animowany bukiet różowych róż w 3D, zbudowany z tysięcy liter na ciemnym tle. Róże rozkwitają po otwarciu strony, a palcem można bukiet obracać. Wirtualne kwiaty, kartka, ASCII art.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark}
+html,body{height:100%;margin:0;overflow:hidden;background:#050104}
+body{background:radial-gradient(ellipse 85% 60% at 50% 38%,#430a28,#1a0410 55%,#050104)}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+#karta{pointer-events:none}
+#blad{position:fixed;inset:auto 24px 40px;color:#ffdce8;font:16px/1.5 monospace;text-align:center}
+</style>
+</head>
+<body>
+<canvas id="bukiet" role="img" aria-label="Bukiet różowych róż z liter z bilecikiem: dla Ani"></canvas>
+<canvas id="karta"></canvas>
+<p id="blad" hidden>Ta przeglądarka nie potrafi narysować bukietu. Otwórz stronę w Safari lub Chrome.</p>
+<script>
+{
+// ---------- Ustawienia ----------
+const BILECIK = "dla Ani";
+const LITERY  = "kochamcięaniu";   // z tych liter są płatki
+const PAPIER  = "zawsze.razem:";   // z tych liter jest papier i liście
+
+const cv = document.getElementById("bukiet"), karta = document.getElementById("karta");
+const gl = cv.getContext("webgl", {antialias: false, alpha: true, premultipliedAlpha: true});
+if (!gl) document.getElementById("blad").hidden = false;
+else start();
+
+function start() {
+const spokojnie = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const TAU = Math.PI * 2, {sin, cos, abs, max, min, PI} = Math;
+let ziarno = 7;
+const los = (a = 0, b = 1) => {            // powtarzalna losowość
+  ziarno = (ziarno * 16807) % 2147483647; return a + (b - a) * ziarno / 2147483647; };
+
+// ---------- Atlas liter ----------
+const ZNAKI = [...new Set(LITERY + PAPIER)], KOL = 8, KOM = 64;
+const at = document.createElement("canvas"); at.width = at.height = KOL * KOM;
+const ac = at.getContext("2d");
+ac.fillStyle = "#fff"; ac.textAlign = "center"; ac.textBaseline = "alphabetic";
+ac.font = "bold 50px Menlo, Consolas, 'DejaVu Sans Mono', monospace";
+ZNAKI.forEach((z, i) => ac.fillText(z, (i % KOL + .5) * KOM, ((i / KOL | 0) + .70) * KOM));
+const znak = (t, i) => ZNAKI.indexOf(t[((i % t.length) + t.length) % t.length]);
+
+// ---------- Shadery ----------
+const RZUT = `
+precision highp float;
+uniform vec2 ekran; uniform float skala, obrot, pochyl; varying float vZ;
+uniform float px;
+void rzut(vec3 p) {
+  float c = cos(obrot), s = sin(obrot);
+  p = vec3(c*p.x + s*p.z, p.y - .42, -s*p.x + c*p.z);
+  c = cos(pochyl); s = sin(pochyl);
+  p = vec3(p.x, c*p.y - s*p.z, s*p.y + c*p.z);
+  float k = 5. / (5. - p.z);
+  gl_Position = vec4(p.xy * skala * k / (ekran * .5), -p.z * .3, 1.);
+  gl_PointSize = 16.5 / 400. * skala * k * px;
+  vZ = clamp(.86 + .26 * p.z, .4, 1.2);
+}`;
+const FRAG = `
+precision highp float;
+uniform sampler2D atlas; uniform float poswiata;
+varying vec3 vK; varying float vC, vKryje, vZ;
+void main() {
+  vec2 q = gl_PointCoord;
+  if (poswiata > 0.) {                                   // miękka łuna
+    float d = max(0., 1. - 2. * length(q - .5));
+    gl_FragColor = vec4(vK / 255. * d * d * poswiata, 0.); return;
+  }
+  vec2 kom = vec2(mod(vC, 8.), floor((vC + .5) / 8.));
+  float a = texture2D(atlas, (kom + q) / 8.).a;
+  bool tlo = vKryje > .5 && abs(q.x - .5) < .24 && abs(q.y - .5) < .34;
+  if (!tlo && a < .35) discard;
+  gl_FragColor = vec4(min(vK / 255. * vZ * (vKryje > .5 ? .34 + 1.25 * a : 1.2 * a), 1.), 1.);
+}`;
+const V_ROZA = RZUT + `
+attribute vec4 a; attribute float zn;                    // t, phi, u, v
+uniform vec3 miejsce, os1, os2, os3; uniform float b, sk, poswiata;
+varying vec3 vK; varying float vC, vKryje;
+void main() {
+  float t = a.x * (.25 + .75 * b), v = a.w * (1. - .16 * pow(abs(a.z), 3.));
+  float r = (.05 + .39 * pow(t, .85)) * pow(v, .62) * (1. + .035 * sin(a.y*5. + a.x*20.) * t);
+  float w = clamp((v - .72) / .28, 0., 1.);
+  float y = (.25 - .13 * t*t) * pow(v, 1.3) - .10 * t * w*w;
+  vec3 q = vec3(r * cos(a.y), y, r * sin(a.y)) * sk * (.15 + .85 * b);
+  rzut(miejsce + q.x * os1 + q.y * os2 + q.z * os3);
+  vec3 k = mix(vec3(238,28,112), vec3(232,62,142), smoothstep(0., 1., a.x * 1.6));
+  k = mix(vec3(90,6,45), k, clamp(.02 + 1.02 * pow(a.w, 3.2), 0., 1.));
+  k = mix(k, vec3(255,176,214), .75 * clamp((a.w - .8) / .2, 0., 1.) * (.25 + .75 * a.x));
+  vK = k * (.86 + .14 * cos(a.y - .8)) * min(1., b * 3.);
+  vC = zn; vKryje = 1.;
+  if (poswiata > 0.) { gl_PointSize *= 6.; vK *= b * b * b; }
+}`;
+const V_STALE = RZUT + `
+attribute vec3 p, roz, kol; attribute vec3 d;            // d: znak, start, kryje
+uniform float czas;
+varying vec3 vK; varying float vC, vKryje;
+void main() {
+  float e = smoothstep(0., 1., (czas - d.y) / .9);       // litery zlatują się z rozsypki
+  rzut(p + roz * (1. - e) * (1. - e) * .35);
+  vK = kol * e; vC = d.x; vKryje = d.z * step(.7, e);
+  if (e < .2) gl_Position = vec4(2., 2., 2., 1.);
+}`;
+function program(v) {
+  const p = gl.createProgram();
+  for (const [typ, src] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, FRAG]]) {
+    const s = gl.createShader(typ); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  const u = {}, a = {};
+  for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i--;) { const n = gl.getActiveUniform(p, i).name; u[n] = gl.getUniformLocation(p, n); }
+  for (let i = gl.getProgramParameter(p, gl.ACTIVE_ATTRIBUTES); i--;) { const n = gl.getActiveAttrib(p, i).name; a[n] = gl.getAttribLocation(p, n); }
+  return {p, u, a};
+}
+function podepnij(prog, buf, uklad) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  const razem = uklad.reduce((s, x) => s + x[1], 0); let o = 0;
+  for (const [n, ile] of uklad) {
+    const l = prog.a[n];
+    if (l >= 0) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, ile, gl.FLOAT, false, razem * 4, o * 4); }
+    o += ile;
+  }
+}
+
+// ---------- Róża: płatki spiralnie co złoty kąt ----------
+const rozaDane = [];
+for (let k = 0; k < 21; k++) {
+  const t = (k + .5) / 21, rt = .05 + .39 * t ** .85, pol = 1.25 - .45 * t, rz = 8 + 9 * t | 0;
+  for (let j = 0; j < rz; j++) {
+    const v = .22 + .78 * j / (rz - 1), n = max(4, 2 * pol * rt * v ** .7 / .0165 | 0);
+    for (let i = 0; i < n; i++) {
+      const u = -1 + 2 * i / (n - 1);
+      rozaDane.push(t, k * 2.39996 + u * pol, u, v, znak(LITERY, n - 1 - i + k * 5));
+    }
+  }
+}
+const ROZE = [[0, 0, 1.33, 1.1, .2]];                    // kąt, promień, wysokość, skala, start
+[7.9, 4.2, 5.4, 9, 3.2, 6.6].forEach((s, i) => ROZE.push([PI / 2 + i * PI / 3, .62, 1.09, .95, s]));
+
+const norm = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const baza = o => { o = norm(o); const a = norm(cross(o, [0, 0, 1])); return [a, o, cross(a, o)]; };
+
+// ---------- Łodygi, liście, papier, kokarda ----------
+const st = [];
+const LISC = [52, 128, 92], BIBULA = [225, 208, 204], WST = [255, 246, 236];
+const nor = () => (los() + los() + los() + los() - 2) * 1.7;
+const pkt = (x, y, z, kol, jas, zn, start, kryje) =>
+  st.push(x, y, z, nor(), nor(), nor(), ...kol.map(c => c * max(0, jas)), zn, start, kryje);
+for (const [kat, r, y, , s] of ROZE)
+  for (let f = 0; f < 6; f++) for (let i = 0; i < 52; i++) {
+    const q = i / 51, g = f * PI / 3, rr = r * q ** 1.2;
+    pkt(rr * cos(kat) + .022 * cos(g), y * q, rr * sin(kat) + .022 * sin(g), LISC, .45 + .35 * cos(g - 1), znak(PAPIER, i), s - .2 + q * .9, 1);
+  }
+for (let i = 0; i < 64; i++) {
+  const kat = i * 2.39996, h = los(.5, 1), r = .24 + .62 * h + los(-.04, .1), s = 1.4 + los(0, 5), o = los(-.1, .15);
+  const M = baza([cos(kat) + nor() * .3, los(.2, 1) + nor() * .3, sin(kat) + nor() * .3]);
+  for (let bi = 0; bi < 8; bi++) for (let ai = 0; ai < 9; ai++) {
+    const a = -1 + ai / 4, b = -1 + bi * 2 / 7;
+    if (a * a + b * b > 1.05) continue;
+    const w = j => .072 * (a * M[0][j] + b * M[2][j]);
+    pkt(r * cos(kat) + w(0), h + w(1), r * sin(kat) + w(2), LISC, .62 + .3 * b + o, znak(PAPIER, ai + bi * 9), s, 1);
+  }
+}
+for (let j = 0; j < 50; j++) {                            // papier, przezroczysty
+  const q = j / 49, r = .10 + .86 * q ** .85, n = TAU * r / .036 | 0;
+  for (let i = 0; i < n; i++) {
+    const f = TAU * i / n + q, fr = r * (1 + .06 * sin(f * 14));
+    pkt(fr * cos(f), .02 + (1.02 + .06 * sin(f * 7)) * q, fr * sin(f), BIBULA,
+      (.95 - .55 * q) * (.7 + .3 * sin(f * 14)) + (q > .97 ? .45 : 0), znak(PAPIER, -i), los(0, 1.6), 0);
+  }
+}
+for (let j = 0; j < 32; j++) {                            // dół papieru
+  const q = j / 31, r = .10 + .17 * q, n = TAU * r / .024 | 0;
+  for (let i = 0; i < n; i++) {
+    const f = TAU * i / n, fr = r * (1 + .07 * sin(f * 12));
+    pkt(fr * cos(f), -.58 * q + .03 * sin(f * 12) * q, fr * sin(f), BIBULA, .42 + .22 * sin(f * 12), znak(PAPIER, -i), los(0, 1.4), 1);
+  }
+}
+for (const m of [-1, 1]) for (let wi = 0; wi < 7; wi++) for (let i = 0; i < 84; i++) {   // kokarda
+  const s = i / 83, w = -1 + wi / 3, f = s * TAU;
+  pkt(m * .235 * (1 - cos(f)), .15 * sin(f) * (1 - .3 * cos(f)) + .03 + .02 * w, .17 + .075 * w + .03 * sin(f),
+    WST, .62 + .3 * sin(f) + .1 * abs(w), znak(LITERY, i * m), 3.6 - abs(1 - 2 * s), 1);
+  pkt(m * (.03 + .27 * s ** .8) + .048 * w, -.64 * s, .20 + .10 * sin(s * 3), WST, .72 + .18 * cos(s * 9) + .1 * abs(w), znak(LITERY, i), 3.2 + 1.3 * s, 1);
+}
+for (let h = 0; h < 6; h++) for (let i = 0; i < 44; i++) {
+  const f = TAU * i / 44; pkt(.135 * cos(f), -.05 + h * .02, .135 * sin(f) + .02, WST, .85, znak(LITERY, -i), 2.4, 1);
+}
+const STALE = st.length / 12;
+
+// ---------- Spadające płatki (przeliczane co klatkę) ----------
+const LOT = Array.from({length: 30}, () => ({x: los(-1.5, 1.5), y: los(), z: los(-1.2, 1.4), v: los(.05, .11), f: los(0, TAU)}));
+const siatka = [];
+for (let b = 0; b < 6; b++) for (let a = 0; a < 7; a++) { const x = -1 + a / 3, y = -1 + b * .4; if (x * x + y * y < 1.15) siatka.push([x, y]); }
+const lot = new Float32Array(LOT.length * siatka.length * 12);
+function platki(t) {
+  let i = 0;
+  LOT.forEach((l, n) => {
+    const M = baza([sin(t * 1.3 + l.f), .6, cos(t * .9 + l.f * 2)]);
+    const c = [l.x + .12 * sin(t + l.f), 2.2 - ((l.y + l.v * t) % 1) * 3.4, l.z];
+    siatka.forEach(([a, b], g) => {
+      const m = .25 + .25 * b;
+      for (let j = 0; j < 3; j++) { lot[i + j] = c[j] + .05 * (a * M[0][j] + b * M[2][j] + .5 * a * a * M[1][j]); lot[i + 3 + j] = 0; }
+      lot[i + 6] = 238 + 17 * m; lot[i + 7] = 28 + 148 * m; lot[i + 8] = 112 + 102 * m;
+      lot[i + 9] = znak(LITERY, g + n); lot[i + 10] = -5; lot[i + 11] = 1; i += 12;
+    });
+  });
+}
+
+// ---------- WebGL ----------
+const lunaDane = [];                                    // co 23. punkt róży świeci
+for (let i = 0; i < rozaDane.length; i += 5 * 23) lunaDane.push(...rozaDane.slice(i, i + 5));
+let PR, PS, bR, bS, bL, bG;
+function przygotuj() {
+  PR = program(V_ROZA); PS = program(V_STALE);
+  const buf = d => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); return b; };
+  bR = buf(new Float32Array(rozaDane)); bS = buf(new Float32Array(st)); bL = gl.createBuffer(); bG = buf(new Float32Array(lunaDane));
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, at);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.enable(gl.DEPTH_TEST); gl.blendFunc(gl.ONE, gl.ONE); gl.clearColor(0, 0, 0, 0);
+}
+przygotuj();
+cv.addEventListener("webglcontextlost", e => e.preventDefault());
+cv.addEventListener("webglcontextrestored", przygotuj);
+
+let W, H, skala, dpr;
+function rozmiar() {
+  dpr = min(devicePixelRatio || 1, 2.5); W = innerWidth; H = innerHeight;
+  for (const c of [cv, karta]) { c.width = W * dpr; c.height = H * dpr; }
+  skala = min(W * .42, H * .34);
+}
+addEventListener("resize", rozmiar); rozmiar();
+
+// ---------- Obracanie palcem; dwa stuknięcia = od nowa ----------
+let kat = 0, nach = 0, ped = 0, trzyma = null, t0 = null, ostatni = -1e9;
+cv.addEventListener("pointerdown", e => {
+  trzyma = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId);
+  if (e.timeStamp - ostatni < 320) { t0 = null; kat = nach = ped = 0; }
+  ostatni = e.timeStamp;
+});
+cv.addEventListener("pointermove", e => {
+  if (!trzyma) return;
+  ped = (e.clientX - trzyma[0]) * .008; kat += ped;
+  nach = max(-.35, min(.6, nach + (e.clientY - trzyma[1]) * .005)); trzyma = [e.clientX, e.clientY];
+});
+for (const n of ["pointerup", "pointercancel"]) cv.addEventListener(n, () => trzyma = null);
+
+// ---------- Bilecik ----------
+const kc = karta.getContext("2d");
+function bilecik(t, obrot, pochyl) {
+  kc.setTransform(dpr, 0, 0, dpr, 0, 0); kc.clearRect(0, 0, W, H);
+  const j = max(0, min(1, (t - 3.6) / 1.2)); if (!j) return;
+  // koniec sznurka zaczepiony z przodu kokardy
+  const y0 = -.42, z0 = .2, y = cos(pochyl) * y0 - sin(pochyl) * z0, s = skala / 400;
+  const x1 = W / 2 + .03 * skala, y1 = H / 2 - y * skala, ox = x1 + 205 * s, oy = y1 + 165 * s;
+  const a = (20 - 3 * sin(t * 1.6)) * PI / 180, hx = ox - 97 * s * cos(a), hy = oy - 97 * s * sin(a);
+  kc.globalAlpha = j; kc.strokeStyle = kc.fillStyle = "#fff0ec"; kc.lineWidth = 1.2;
+  kc.beginPath(); kc.moveTo(x1, y1); kc.quadraticCurveTo((x1 + hx) / 2 - 8 * s, (y1 + hy) / 2 + 48 * s, hx, hy); kc.stroke();
+  kc.translate(ox, oy); kc.rotate(a); kc.scale(s, s);
+  const ramka = (w, h, r) => { kc.beginPath(); kc.moveTo(-w + r, -h); kc.arcTo(w, -h, w, h, r); kc.arcTo(w, h, -w, h, r); kc.arcTo(-w, h, -w, -h, r); kc.arcTo(-w, -h, w, -h, r); kc.closePath(); };
+  ramka(118, 46, 12); kc.fillStyle = "#1c0b16"; kc.fill(); kc.lineWidth = 3.5; kc.stroke();
+  ramka(110, 38, 8); kc.lineWidth = 1; kc.globalAlpha = j * .5; kc.stroke(); kc.globalAlpha = j;
+  kc.beginPath(); kc.arc(-97, 0, 6, 0, TAU); kc.lineWidth = 2; kc.stroke();
+  kc.fillStyle = "#fff0ec"; kc.textAlign = "center"; kc.textBaseline = "middle";
+  kc.font = "bold 34px Menlo, Consolas, 'DejaVu Sans Mono', monospace"; kc.fillText(BILECIK, 8, 1, 180);
+}
+
+// ---------- Klatka ----------
+const UR = [["a", 4], ["zn", 1]], US = [["p", 3], ["roz", 3], ["kol", 3], ["d", 3]];
+const ease = x => { x = max(0, min(1, x)); return x * x * (3 - 2 * x); };
+function klatka(teraz) {
+  requestAnimationFrame(klatka);
+  if (gl.isContextLost()) return;
+  if (t0 === null) t0 = teraz;
+  const t = (teraz - t0) / 1000;
+  if (!trzyma) { ped *= .95; kat += ped; }
+  const obrot = kat + (spokojnie ? 0 : .38 * sin(TAU * t / 15)), pochyl = .42 + nach;
+  gl.viewport(0, 0, cv.width, cv.height); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const wspolne = P => {
+    gl.useProgram(P.p); gl.uniform2f(P.u.ekran, W, H); gl.uniform1f(P.u.px, dpr); gl.uniform1f(P.u.skala, skala);
+    gl.uniform1f(P.u.obrot, obrot); gl.uniform1f(P.u.pochyl, pochyl); gl.uniform1f(P.u.poswiata, 0);
+  };
+  wspolne(PS); gl.uniform1f(PS.u.czas, t);
+  podepnij(PS, bS, US); gl.drawArrays(gl.POINTS, 0, STALE);
+  if (!spokojnie) {
+    platki(t); podepnij(PS, bL, US); gl.bufferData(gl.ARRAY_BUFFER, lot, gl.DYNAMIC_DRAW);
+    gl.uniform1f(PS.u.obrot, 0); gl.drawArrays(gl.POINTS, 0, lot.length / 12);
+  }
+  wspolne(PR);
+  const rysujRoze = (ile) => {
+    for (const [k, r, y, sk, s] of ROZE) {
+      const b = ease((t - s) / 2.6); if (b < .01) continue;
+      const M = baza([r * cos(k) * .85, 1, r * sin(k) * .85]);
+      gl.uniform3f(PR.u.miejsce, r * cos(k), y, r * sin(k));
+      gl.uniform3fv(PR.u.os1, M[0]); gl.uniform3fv(PR.u.os2, M[1]); gl.uniform3fv(PR.u.os3, M[2]);
+      gl.uniform1f(PR.u.b, b); gl.uniform1f(PR.u.sk, sk * (spokojnie ? 1 : 1 + .012 * sin(t * 2 + k)));
+      gl.drawArrays(gl.POINTS, 0, ile);
+    }
+  };
+  podepnij(PR, bR, UR); rysujRoze(rozaDane.length / 5);
+  gl.enable(gl.BLEND); gl.disable(gl.DEPTH_TEST);         // łuna wokół róż
+  gl.uniform1f(PR.u.poswiata, .035 + .03 * ease((t - 9) / 3));
+  podepnij(PR, bG, UR); rysujRoze(lunaDane.length / 5);
+  gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST);
+  bilecik(t, obrot, pochyl);
+}
+requestAnimationFrame(klatka);
+}
+}
+</script>
+</body>
+</html>
